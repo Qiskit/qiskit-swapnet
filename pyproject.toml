@@ -92,6 +92,9 @@ ignore = [
 # assert is used in the library too, but only to check an internal invariant that a future
 # edit could break silently -- never to validate a caller's input, which raises instead.
 "src/swapnet/shifts.py" = ["S101"]
+# The tree search draws from seeded `random` streams (reproducibility, not secrecy), and
+# its asserts state invariants of the tree, as in shifts.py.
+"src/swapnet/mcts/*" = ["S101", "S311"]
 
 [tool.ruff.lint.flake8-copyright]
 notice-rgx = """
