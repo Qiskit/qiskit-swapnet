@@ -85,7 +85,8 @@ class MctsParams:
     #: How complete schedules are ranked: ``"swaps"`` (total SWAP cost, then layers),
     #: ``"layers"`` (layers, then cost) or ``"coverage"`` (as ``"layers"``, but partial
     #: states are valued by their covered ``sum w^2`` share alone). ``None`` picks
-    #: ``"coverage"`` when a depth cap is given and ``"swaps"`` otherwise.
+    #: ``"coverage"`` when a depth cap is given and ``"swaps"`` otherwise. Among schedules
+    #: of equal coverage, the one with the lower ``swap_weight`` is kept.
     objective: str | None = None
     #: Remove the SWAPs the covered interactions do not need, then re-layer as soon as
     #: possible. Never loses coverage or adds layers; off only to see the raw search.
