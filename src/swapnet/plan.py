@@ -39,6 +39,7 @@ smaller budget does not have this property and must be re-invoked per ``k``.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterable
 from typing import Any
 
@@ -46,12 +47,14 @@ from . import _core
 from .api import map_layout, route
 from .milp import SolverOptions
 from .problem import DEFAULT_TILT, Problem
+from .results import Ancilla, RoutingPlan
 from .schedule import Schedule, from_routing_plan
 from .schedule import validate as validate_schedule
 
 __all__ = [
     "plan_schedule",
     "plan_schedule_sweep",
+    "DefaultLayoutWarning",
     "DEFAULT_MAX_DETOUR",
     "DEFAULT_MAX_COMMODITIES",
 ]
@@ -99,6 +102,17 @@ def plan_schedule(
     named arguments are the knobs worth reaching for. See the README's knob table.
     """
     hardware.check_capacity(problem.n)
+
+    if problem.total_j_squared == 0.0:
+        return _plan_without_couplings(
+            problem,
+            hardware,
+            k=k,
+            seed=seed,
+            tilt=tilt,
+            validate=validate,
+            return_plan=return_plan,
+        )
 
     interaction = problem.interaction_graph()
     edge_weights = hardware.edge_weights
@@ -167,6 +181,67 @@ def plan_schedule(
                     "the wrong power"
                 )
 
+    return (schedule, routing_plan) if return_plan else schedule
+
+
+class DefaultLayoutWarning(UserWarning):
+    """:func:`plan_schedule` skipped mapping and used the identity layout."""
+
+
+def _plan_without_couplings(
+    problem: Problem,
+    hardware,
+    *,
+    k: int | None,
+    seed: int,
+    tilt: float | None,
+    validate: bool,
+    return_plan: bool,
+):
+    """The plan for a problem whose every coupling is exactly zero, e.g. a diagonal QUBO.
+
+    A zero-weight ZZ term is the identity, so there is nothing to map or route, and
+    running the stages anyway fails: the mapper's ``J**2`` weights are all zero and cannot
+    be normalised to mean 1. Return the empty plan on the identity layout instead -- the
+    one-body terms are emitted at the input layout, so any injective layout is exact.
+    """
+    warnings.warn(
+        f"problem {problem.label!r} has no nonzero two-body couplings, so mapping and "
+        "routing were skipped and the default (identity) layout was chosen: variable i "
+        "on qubit i. Only the one-body terms remain.",
+        DefaultLayoutWarning,
+        stacklevel=3,
+    )
+    n = problem.n
+    full_layout: dict[Any, int] = {v: v for v in range(n)}
+    full_layout.update({Ancilla(slot): slot for slot in range(n, hardware.num_qubits)})
+    routing_plan = RoutingPlan(
+        initial_layout={v: v for v in range(n)},
+        final_layout={v: v for v in range(n)},
+        initial_full_layout=dict(full_layout),
+        final_full_layout=dict(full_layout),
+        stages=(),
+        unrouted=(),
+        total_swaps=0,
+        num_swap_layers=0,
+        converged=True,
+        mapping_cost=0.0,
+    )
+    info = {
+        "producer": "swapnet.plan_schedule",
+        "seed": seed,
+        "k": k,
+        "tilt": tilt,
+        "skipped": "no nonzero two-body couplings; identity layout",
+        "mapping_cost": 0.0,
+        "mapping_restarts_run": 0,
+        "converged": True,
+        "hit_depth_limit": False,
+        "realized_fraction": routing_plan.realized_fraction,
+    }
+    schedule = from_routing_plan(routing_plan, n, info=info)
+    if validate:
+        validate_schedule(schedule, n, hardware, k=k)
     return (schedule, routing_plan) if return_plan else schedule
 
 

@@ -16,3 +16,4 @@ Shifts (:mod:`swapnet.shifts`)
    Shift
    rank0
    rank1
+   RESIDUAL_ZERO_RTOL
