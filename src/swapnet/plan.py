@@ -68,6 +68,8 @@ __all__ = [
     "DefaultLayoutWarning",
     "DEFAULT_MAX_DETOUR",
     "DEFAULT_MAX_COMMODITIES",
+    "TILT_AUTO",
+    "resolve_tilt",
 ]
 
 # Without a detour cap the per-round MILP on a dense problem does not solve inside the
@@ -81,6 +83,12 @@ DEFAULT_MAX_DETOUR = 2
 # ever selected.
 DEFAULT_MAX_COMMODITIES = 120
 
+# The default ``tilt`` of plan_schedule: DEFAULT_TILT for the MILP router, None (the
+# untilted sum-J^2 objective) for the MCTS router. The tilt compensates the MILP's
+# reward-versus-arc-cost pricing; the tree search prices no arcs, so for it the tilt
+# would only distort the objective. A number or None is always used as given.
+TILT_AUTO = "auto"
+
 
 def plan_schedule(
     problem: Problem,
@@ -88,7 +96,7 @@ def plan_schedule(
     k: int | None = None,
     seed: int = 0,
     *,
-    tilt: float | None = DEFAULT_TILT,
+    tilt: float | str | None = TILT_AUTO,
     map_params: Any = None,
     map_seconds: float | None = 60.0,
     max_detour: int | None = DEFAULT_MAX_DETOUR,
@@ -118,13 +126,19 @@ def plan_schedule(
     ``mapper`` and ``router`` choose each stage's solver, ``"swapnet"`` (quadratic
     assignment, multi-commodity flow) or ``"mcts"`` (:mod:`swapnet.mcts`); see the module
     docstring. ``mcts_params`` configures the MCTS stages; ``map_seconds`` is the MCTS
-    mapper's budget, and the joint search's when both stages are MCTS. ``tilt`` applies to
-    both routers: the MCTS router has no arc-cost pricing to compensate, so ``tilt=None``,
-    the honest ``sum J^2`` objective, is the natural choice there.
+    mapper's budget, and the joint search's when both stages are MCTS.
+
+    ``tilt`` shapes the router's couplings (:meth:`Problem.router_couplings`). The
+    default, :data:`TILT_AUTO`, is :data:`DEFAULT_TILT` for ``router="swapnet"``, as
+    before, and ``None`` for ``router="mcts"``: the tilt exists so that the MILP's light
+    pairs outweigh the cost of one arc, a pricing the tree search does not do, and there
+    it would only make the search trade heavy pairs for light ones. A number or ``None``
+    is used as given.
     """
     for role, choice in (("mapper", mapper), ("router", router)):
         if choice not in ("swapnet", "mcts"):
             raise ValueError(f"{role} must be 'swapnet' or 'mcts', got {choice!r}")
+    tilt = resolve_tilt(tilt, router)
     hardware.check_capacity(problem.n)
 
     if problem.total_j_squared == 0.0:
@@ -274,6 +288,17 @@ def plan_schedule(
         max_commodities_per_round=max_commodities_per_round,
         max_swaps_per_commodity=max_swaps_per_commodity,
     )
+
+
+def resolve_tilt(tilt: float | str | None, router: str) -> float | None:
+    """The tilt ``plan_schedule`` uses: :data:`TILT_AUTO` resolved per router."""
+    if isinstance(tilt, str):
+        if tilt != TILT_AUTO:
+            raise ValueError(
+                f"tilt must be a number, None or {TILT_AUTO!r}, got {tilt!r}"
+            )
+        return None if router == "mcts" else DEFAULT_TILT
+    return tilt
 
 
 def _finish(

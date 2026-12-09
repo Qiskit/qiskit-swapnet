@@ -289,6 +289,41 @@ def test_plan_schedule_rejects_an_unknown_stage():
         swapnet.plan_schedule(problem, hardware, k=1, router="sabre")
 
 
+@pytest.mark.parametrize(
+    ("router", "tilt", "resolved"),
+    [
+        ("mcts", "auto", None),
+        ("swapnet", "auto", swapnet.DEFAULT_TILT),
+        ("mcts", 4.0, 4.0),
+        ("swapnet", None, None),
+    ],
+)
+def test_resolve_tilt_defaults_per_router_and_honours_explicit_values(
+    router, tilt, resolved
+):
+    assert swapnet.plan.resolve_tilt(tilt, router) == resolved
+
+
+def test_plan_schedule_defaults_the_mcts_router_to_the_untilted_objective():
+    problem, hardware = _problem_and_hardware()
+    schedule = swapnet.plan_schedule(
+        problem,
+        hardware,
+        k=2,
+        seed=4,
+        map_params=swapnet.MapParams(**FAST_MAP),
+        router="mcts",
+        mcts_params=FAST,
+    )
+    assert schedule.info["tilt"] is None
+
+
+def test_plan_schedule_rejects_an_unknown_tilt_string():
+    problem, hardware = _problem_and_hardware()
+    with pytest.raises(ValueError, match="tilt"):
+        swapnet.plan_schedule(problem, hardware, k=1, tilt="none")
+
+
 def test_the_mcts_sweep_plans_every_budget():
     problem, hardware = _problem_and_hardware()
     plans = swapnet.plan_schedule_sweep(
@@ -307,6 +342,17 @@ def test_the_mcts_sweep_plans_every_budget():
 
 
 # -- the search internals ----------------------------------------------------------
+
+
+def test_equal_coverage_prefers_the_cheaper_schedule():
+    assert _search.improves_partial(0.5, 3.0, 0.5, 4.0)
+    assert not _search.improves_partial(0.5, 4.0, 0.5, 3.0)
+    # float noise from summing priorities in another order still counts as a tie
+    assert _search.improves_partial(0.1 + 0.2, 1.0, 0.3, 2.0)
+    assert not _search.improves_partial(0.1 + 0.2, 3.0, 0.3, 2.0)
+    # more coverage wins whatever it costs; less never does
+    assert _search.improves_partial(0.6, 9.0, 0.5, 1.0)
+    assert not _search.improves_partial(0.4, 0.0, 0.5, 1.0)
 
 
 def _random_problem(seed: int):

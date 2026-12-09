@@ -47,7 +47,11 @@ HOW IT DIFFERS FROM THE MILP STAGES
   :func:`map_layout` linearly (pass :meth:`Problem.mapper_couplings`), :func:`route` and
   :func:`map_and_route` quadratically (pass :meth:`Problem.router_couplings`). With
   ``tilt=None`` the router's ``realized_weight`` is therefore the ``sum J^2`` coverage
-  here too.
+  here too, and ``tilt=None`` is what :func:`swapnet.plan_schedule` uses by default for
+  ``router="mcts"``: the tilt corrects the MILP's arc-cost pricing, which the search does
+  not have.
+* **SWAP cost under a cap.** Under a layer cap the search maximises coverage; among
+  schedules of equal coverage it keeps the one with the lower ``swap_weight``.
 * **No prefix property.** A smaller budget can change the whole schedule, so
   :func:`swapnet.plan_schedule_sweep` plans each budget separately for ``router="mcts"``.
 * **Wall-clock budget.** Every call takes ``max_seconds``; the result depends on how many

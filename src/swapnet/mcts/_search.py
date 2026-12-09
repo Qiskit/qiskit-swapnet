@@ -517,6 +517,19 @@ def _rank(objective: str, state: State) -> tuple[float, float]:
     return (float(state.depth), state.cost)
 
 
+def improves_partial(
+    covered: float, cost: float, best_covered: float, best_cost: float
+) -> bool:
+    """Whether a schedule covering ``covered`` at SWAP cost ``cost`` beats the incumbent.
+
+    Coverage first; at equal coverage (up to float noise from summing in another order)
+    the cheaper schedule wins, since every SWAP costs fidelity on hardware.
+    """
+    if math.isclose(covered, best_covered, rel_tol=1e-12, abs_tol=1e-12):
+        return cost < best_cost
+    return covered > best_covered
+
+
 def _terminal_reward(cost: float, reference: float) -> float:
     """1.5 for the reference cost, 2 for a free plan; always above any partial reward."""
     return 1.0 + max(0.0, min(1.0, 1.0 - cost / (2 * max(1.0, reference))))
@@ -556,6 +569,7 @@ def search(
     complete_rank: tuple[float, float] | None = None
     best = (input_layout, ())
     best_covered = input_node.state.covered_priority  # type: ignore[union-attr]
+    best_cost = 0.0
 
     def report() -> None:
         if progress is not None:
@@ -573,15 +587,16 @@ def search(
     def observe(
         state: State, initial: tuple[int, ...], layers: tuple[Layer, ...]
     ) -> None:
-        nonlocal complete, complete_rank, best, best_covered
+        nonlocal complete, complete_rank, best, best_covered, best_cost
         improved = False
         if state.covered == full:
             rank = _rank(objective, state)
             if complete_rank is None or rank < complete_rank:
                 complete, complete_rank = (initial, layers), rank
                 improved = True
-        if state.covered_priority > best_covered:
+        if improves_partial(state.covered_priority, state.cost, best_covered, best_cost):
             best, best_covered = (initial, layers), state.covered_priority
+            best_cost = state.cost
             improved = True
         if improved:
             report()

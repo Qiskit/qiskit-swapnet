@@ -18,3 +18,11 @@ features:
     under ``"mcts"``. :func:`swapnet.plan_schedule_sweep` plans each budget separately for
     ``router="mcts"``, since the MCTS plan for a smaller budget is not a prefix of a larger
     one.
+  - |
+    The ``tilt`` argument of :func:`swapnet.plan_schedule` now defaults to
+    :data:`swapnet.plan.TILT_AUTO`, which resolves to :data:`swapnet.DEFAULT_TILT` for
+    ``router="swapnet"`` (unchanged behaviour) and to ``None``, the untilted ``sum J^2``
+    objective, for ``router="mcts"``. The tilt compensates the MILP's arc-cost pricing; the
+    tree search has no such pricing, and the tilt would only make it trade heavy pairs for
+    light ones. An explicit number or ``None`` is used as given, and ``info["tilt"]`` records
+    the value used.
