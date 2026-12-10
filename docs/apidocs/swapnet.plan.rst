@@ -15,5 +15,6 @@ Plan (:mod:`swapnet.plan`)
 
    plan_schedule
    plan_schedule_sweep
+   DefaultLayoutWarning
    DEFAULT_MAX_DETOUR
    DEFAULT_MAX_COMMODITIES

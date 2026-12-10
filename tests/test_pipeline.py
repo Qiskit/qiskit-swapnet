@@ -171,6 +171,133 @@ def test_a_shift_leaves_a_problem_that_still_routes():
         swapnet.ansatz.verify_structure(layer, one, two)
 
 
+# -- no two-body terms ---------------------------------------------------------
+
+
+def diagonal_qubo(n: int = 6) -> swapnet.Problem:
+    """A pure-diagonal QUBO: every coupling is exactly zero, only the fields survive."""
+    return swapnet.Problem.from_qubo(np.diag(np.arange(1.0, n + 1.0)), label="diag")
+
+
+def assert_fields_only(schedule, problem, hardware, k):
+    """No rounds, no swaps, identity layout, and an ansatz of exactly ``n`` RZ gates."""
+    assert schedule.rounds == []
+    assert schedule.num_swaps == 0
+    assert all(schedule.initial_layout[v] == v for v in range(problem.n))
+    swapnet.schedule.validate(schedule, problem.n, hardware, k=k)
+
+    layer = swapnet.ansatz.build(schedule, problem, hardware, k=k)
+    one, two = swapnet.ansatz.angles_from_problem(layer, problem, gamma=0.1)
+    summary = swapnet.ansatz.verify_structure(layer, one, two)
+    assert summary["num_rz"] == problem.n
+    assert summary["num_rzz"] == 0
+    assert dict(layer.bind(one, two).count_ops()) == {"rz": problem.n}
+
+
+def test_a_diagonal_qubo_plans_with_no_swaps_and_warns_about_the_layout():
+    """Regression: the mapper's J**2 weights were all zero and normalize() raised."""
+    problem, hardware = diagonal_qubo(), grid_hardware(4, 4)
+    assert problem.total_j_squared == 0.0 and problem.is_complete
+
+    with pytest.warns(swapnet.DefaultLayoutWarning, match="identity"):
+        schedule, plan = swapnet.plan_schedule(
+            problem, hardware, k=2, seed=5, return_plan=True, **FAST
+        )
+    assert plan.converged and plan.total_swaps == 0 and not plan.unrouted
+    assert "skipped" in schedule.info
+    assert_fields_only(schedule, problem, hardware, k=2)
+
+
+def test_the_skip_matches_what_an_edgeless_problem_already_routes_to():
+    """The skip must not invent a new layout convention: same content as running the real
+    mapper and router on the edgeless graph. Done stage by stage, because plan_schedule
+    itself would take the skip for an edgeless problem too."""
+    problem, hardware = diagonal_qubo(), grid_hardware(4, 4)
+    with pytest.warns(swapnet.DefaultLayoutWarning):
+        skipped = swapnet.plan_schedule(problem, hardware, k=2, seed=5, **FAST)
+
+    edgeless = swapnet.Problem.from_matrix(
+        problem.matrix(), fields=problem.fields, offset=problem.offset, drop_zeros=True
+    )
+    assert edgeless.num_pairs == 0
+    interaction = edgeless.interaction_graph()
+    mapping = swapnet.map_layout(
+        hardware.graph,
+        interaction,
+        seed=5,
+        max_seconds=2.0,
+        edge_weights=hardware.edge_weights,
+        couplings=edgeless.mapper_couplings(),
+    )
+    plan = swapnet.route(
+        hardware.graph,
+        interaction,
+        mapping,
+        seed=5,
+        max_depth=2,
+        edge_weights=hardware.edge_weights,
+        couplings=edgeless.router_couplings(),
+    )
+    routed = swapnet.schedule.from_routing_plan(plan, edgeless.n)
+    assert skipped.content() == routed.content()
+
+
+def test_a_diagonal_qubo_sweeps_to_the_same_empty_schedule_at_every_budget():
+    problem, hardware = diagonal_qubo(), grid_hardware(4, 4)
+    with pytest.warns(swapnet.DefaultLayoutWarning):
+        sweep = swapnet.plan_schedule_sweep(problem, hardware, [0, 1, 4], seed=5, **FAST)
+    assert sorted(sweep) == [0, 1, 4]
+    for k, schedule in sweep.items():
+        assert_fields_only(schedule, problem, hardware, k=k)
+
+
+@pytest.mark.parametrize("kind", ["rank0", "rank1"])
+def test_a_shift_that_absorbs_everything_leaves_nothing_to_route(kind):
+    """A constant off-diagonal (a cardinality penalty) is absorbed exactly by either
+    shift. The residual used to be ~1e-17 noise, which normalisation scaled up into
+    routable terms; it must now be exactly zero and take the no-coupling path."""
+    n = 6
+    rng = np.random.default_rng(0)
+    Q = np.full((n, n), 0.37) + np.diag(rng.uniform(1.0, 2.0, n))
+    problem = swapnet.Problem.from_qubo(Q)
+    hardware = grid_hardware(4, 4)
+
+    residual = getattr(swapnet.shifts, kind)(problem).residual(problem)
+    assert residual.is_complete  # snapped to zero, not dropped
+    assert residual.total_j_squared == 0.0
+
+    with pytest.warns(swapnet.DefaultLayoutWarning):
+        schedule = swapnet.plan_schedule(residual, hardware, k=2, seed=5, **FAST)
+    assert_fields_only(schedule, residual, hardware, k=2)
+
+
+def test_snapping_keeps_a_small_but_real_residual():
+    """The floor is relative to the original scale, so a residual well above rounding
+    error -- here 1e-6 of max|J| -- survives untouched."""
+    n = 5
+    J = np.full((n, n), 2.0)
+    J[0, 1] = J[1, 0] = 2.0 + 2e-6
+    problem = swapnet.Problem.from_matrix(J)
+    shift = swapnet.shifts.rank0(problem)
+    residual = shift.residual(problem)
+    expected = {p: v - shift.c for p, v in problem.couplings.items()}
+    assert residual.couplings == pytest.approx(expected, abs=1e-15)
+    assert residual.total_j_squared > 0.0
+
+
+def test_map_layout_names_the_cause_when_every_coupling_is_zero():
+    problem, hardware = diagonal_qubo(), grid_hardware(4, 4)
+    with pytest.raises(ValueError, match=r"every coupling is zero.*plan_schedule"):
+        swapnet.map_layout(
+            hardware.graph,
+            problem.interaction_graph(),
+            seed=5,
+            max_seconds=2.0,
+            edge_weights=hardware.edge_weights,
+            couplings=problem.mapper_couplings(),
+        )
+
+
 # -- artifacts survive the boundary -----------------------------------------
 
 

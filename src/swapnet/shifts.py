@@ -79,7 +79,12 @@ import numpy as np
 
 from .problem import Problem
 
-__all__ = ["Shift", "rank0", "rank1"]
+__all__ = ["Shift", "rank0", "rank1", "RESIDUAL_ZERO_RTOL"]
+
+# A residual coupling at most this fraction of the original max|J| is rounding error from
+# the fit, not a term. 1e-12 is ~4500 ulps at double precision: far above the 1e-17..1e-15
+# a full absorption leaves, far below any coupling that changes a circuit measurably.
+RESIDUAL_ZERO_RTOL = 1e-12
 
 
 @dataclass(frozen=True)
@@ -124,10 +129,26 @@ class Shift:
         weight into a separately-implemented term, it does not change the one-body part or
         the constant. Whoever implements the shifted term is responsible for its own
         constant (``-n/2`` or ``-\\|b\\|^2/2`` from the identities above).
+
+        A residual entry within rounding error of zero -- at most
+        ``RESIDUAL_ZERO_RTOL * max\\|J\\|`` of the *original* problem -- is set to exactly
+        zero. A shift that absorbs every coupling (rank 0 on a constant ``J``) otherwise
+        leaves ~1e-17 noise, which mean-1 normalisation would scale up into routable
+        terms. Only here is the original scale still known; the residual alone cannot
+        tell noise from a coupling.
         """
         shifted = self.shifted_couplings()
+        scale = max((abs(v) for v in problem.couplings.values()), default=0.0)
+        floor = RESIDUAL_ZERO_RTOL * scale
+
+        def snapped(value: float) -> float:
+            return 0.0 if abs(value) <= floor else value
+
         return problem.with_couplings(
-            {pair: value - shifted[pair] for pair, value in problem.couplings.items()},
+            {
+                pair: snapped(value - shifted[pair])
+                for pair, value in problem.couplings.items()
+            },
             label=(
                 f"{problem.label}-{self.kind}residual"
                 if problem.label

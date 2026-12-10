@@ -106,7 +106,7 @@ from .milp import (
     available_backends,
     get_backend,
 )
-from .plan import plan_schedule, plan_schedule_sweep
+from .plan import DefaultLayoutWarning, plan_schedule, plan_schedule_sweep
 from .problem import DEFAULT_TILT, Problem
 from .results import (
     Ancilla,
@@ -145,6 +145,7 @@ __all__ = [
     "plan",
     "plan_schedule",
     "plan_schedule_sweep",
+    "DefaultLayoutWarning",
     "MapParams",
     "RouteOptions",
     "RoutingOptions",

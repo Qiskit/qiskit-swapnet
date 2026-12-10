@@ -93,6 +93,14 @@ def _rescaled(view: GraphView, rescale: bool, argument: str) -> GraphView:
     """
     if view.weights is None:
         return view
+    if argument == "couplings" and view.weights and not any(view.weights):
+        raise ValueError(
+            "every coupling is zero, so the problem has no two-body terms and there is "
+            "nothing to map or route (a zero ZZ term is the identity). This is what a "
+            "diagonal QUBO gives. swapnet.plan_schedule handles it by skipping both "
+            "stages; at this level, drop the zero couplings (Problem.from_matrix(..., "
+            "drop_zeros=True)) or do not call the router"
+        )
     if rescale:
         return view.with_weights(normalize(view.weights))
     if not mean_normalized(view.weights):

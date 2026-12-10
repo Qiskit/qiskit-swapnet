@@ -1,0 +1,21 @@
+---
+fixes:
+  - |
+    :func:`swapnet.plan_schedule` and :func:`swapnet.plan_schedule_sweep` no longer
+    raise ``ValueError: every weight is zero`` on a problem whose couplings are all zero,
+    such as a pure-diagonal QUBO from :meth:`swapnet.Problem.from_qubo`. A zero ZZ term is
+    the identity, so there is nothing to map or route: both stages are now skipped and an
+    empty schedule on the identity layout (variable ``i`` on qubit ``i``) is returned,
+    with a :class:`swapnet.DefaultLayoutWarning` saying so. The circuit is then the
+    one-body terms alone.
+  - |
+    :meth:`swapnet.Shift.residual` now sets a residual coupling to exactly zero when it is
+    at most :data:`swapnet.shifts.RESIDUAL_ZERO_RTOL` (``1e-12``) times the largest
+    coupling of the original problem. Previously a shift that absorbed every coupling --
+    :func:`swapnet.shifts.rank0` on a constant off-diagonal, for example -- left
+    floating-point noise around ``1e-17`` that the router rescaled to mean 1 and then
+    spent SWAPs on. Such a residual now takes the no-coupling path above.
+  - |
+    :func:`swapnet.map_layout`, :func:`swapnet.route` and :func:`swapnet.map_and_route`
+    now say which input is at fault when every coupling is zero, instead of raising the
+    generic weight-normalisation error.
