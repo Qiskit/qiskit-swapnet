@@ -1,0 +1,28 @@
+---
+features:
+  - |
+    Added :mod:`swapnet.mcts`, Monte Carlo tree search solvers for the layout and routing
+    stages next to the existing quadratic-assignment and multi-commodity-flow ones.
+    :func:`swapnet.mcts.map_layout`, :func:`swapnet.mcts.route` and
+    :func:`swapnet.mcts.map_and_route` take the same graphs and weight keywords as
+    :func:`swapnet.map_layout`, :func:`swapnet.route` and :func:`swapnet.map_and_route`
+    and return the same :class:`~swapnet.MappingResult` and :class:`~swapnet.RoutingPlan`,
+    so either stage can be replaced on its own. Search settings are a
+    :class:`swapnet.MctsParams` (wall-clock budget, simulation cap, objective, swap
+    pruning, seed).
+  - |
+    :func:`swapnet.plan_schedule` accepts ``mapper="mcts"`` and ``router="mcts"`` (both
+    default to ``"swapnet"``, the previous behaviour) and ``mcts_params``. With both set to
+    ``"mcts"`` a single joint search chooses the layout and the schedule. The schedule's
+    ``info`` records ``mapper``, ``router`` and, for an MCTS router or joint search, the
+    search statistics under ``"mcts"``. :func:`swapnet.plan_schedule_sweep` plans each
+    budget separately when either stage is MCTS, since the MCTS plan for a smaller budget
+    is not a prefix of a larger one and the MCTS mapper chooses its layout for the budget.
+  - |
+    The ``tilt`` argument of :func:`swapnet.plan_schedule` now defaults to
+    :data:`swapnet.plan.TILT_AUTO`, which resolves to :data:`swapnet.DEFAULT_TILT` for
+    ``router="swapnet"`` (unchanged behaviour) and to ``None``, the untilted ``sum J^2``
+    objective, for ``router="mcts"``. The tilt compensates the MILP's arc-cost pricing; the
+    tree search has no such pricing, and the tilt would only make it trade heavy pairs for
+    light ones. An explicit number or ``None`` is used as given, and ``info["tilt"]`` records
+    the value used.

@@ -22,6 +22,7 @@ Qiskit swapnet is a package for laying out and routing a single QAOA cost layer 
 1. Problem definitions from a covariance matrix, a QUBO, or a general coupling matrix, together with the coupling weights that the layout and routing stages expect.
 2. Analytic rank-0 and rank-1 shifts, which implement the dominant part of the couplings in a single layer of RZ rotations, with no two-qubit gates and no routing.
 3. Qubit layout by quadratic assignment, and SWAP routing by prize-collecting vertex-disjoint multi-commodity flow.
+   Either stage, or both jointly, can instead be solved by Monte Carlo tree search (`swapnet.mcts`), with the same inputs and results.
 4. Hardware descriptions built from a backend, with per-link traversal costs derived from device error rates.
 5. Construction of the resulting cost-layer circuit from an algorithm-neutral `Schedule`, so swapnet can be replaced by another routing algorithm without changing anything downstream.
 
