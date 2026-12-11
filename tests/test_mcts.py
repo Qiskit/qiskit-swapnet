@@ -134,6 +134,19 @@ def test_max_depth_is_a_hard_cap(cap):
         assert plan.total_swaps == 0
 
 
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_an_uncapped_route_reaches_a_far_apart_pair(seed):
+    # One pair at the two ends of a 10-qubit line needs 4 layers: more than one layer per
+    # interaction, which is what "unlimited" used to mean.
+    hardware = networkx.path_graph(10)
+    plan = swapnet.mcts.route(
+        hardware, [(0, 1)], {0: 0, 1: 9}, seed=seed, params=FAST, max_depth=None
+    )
+    swapnet.verify_plan(hardware, [(0, 1)], plan)
+    assert plan.converged
+    assert plan.num_swap_layers >= 4
+
+
 def test_a_capped_route_covers_at_least_its_layout():
     hardware, interaction = _hardware_and_interaction()
     layout = swapnet.map_layout(
@@ -339,6 +352,46 @@ def test_the_mcts_sweep_plans_every_budget():
     for k, schedule in plans.items():
         assert schedule.num_swap_layers <= k
         assert schedule.info["k"] == k
+
+
+def test_the_sweep_plans_every_budget_for_the_mcts_mapper_alone():
+    # The MCTS mapper chooses its layout for the budget, so the sweep must not truncate a
+    # schedule planned for the largest one.
+    problem, hardware = _problem_and_hardware()
+    common = dict(
+        seed=4,
+        mapper="mcts",
+        router="swapnet",
+        mcts_params=FAST,
+        map_seconds=60.0,
+    )
+    plans = swapnet.plan_schedule_sweep(problem, hardware, [0, 3], **common)
+    for k, schedule in plans.items():
+        alone = swapnet.plan_schedule(problem, hardware, k, **common)
+        assert schedule.info["k"] == k
+        assert "truncated_to" not in schedule.info
+        assert schedule.executed_pairs() == alone.executed_pairs()
+
+
+@pytest.mark.parametrize(
+    ("mapper", "router", "tilt", "resolved"),
+    [("mcts", "mcts", "auto", None), ("swapnet", "mcts", "auto", None)],
+)
+def test_a_problem_without_couplings_records_the_mcts_stages(
+    mapper, router, tilt, resolved
+):
+    # Mapping and routing are skipped, but info still says what was asked for, with the
+    # tilt resolved for the router.
+    problem = swapnet.Problem(n=3, couplings={})
+    _, hardware = _problem_and_hardware()
+    with pytest.warns(swapnet.plan.DefaultLayoutWarning):
+        schedule = swapnet.plan_schedule(
+            problem, hardware, k=2, mapper=mapper, router=router, tilt=tilt
+        )
+    assert schedule.executed_pairs() == []
+    assert schedule.info["mapper"] == mapper
+    assert schedule.info["router"] == router
+    assert schedule.info["tilt"] is resolved
 
 
 # -- the search internals ----------------------------------------------------------

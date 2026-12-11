@@ -14,10 +14,10 @@ features:
     :func:`swapnet.plan_schedule` accepts ``mapper="mcts"`` and ``router="mcts"`` (both
     default to ``"swapnet"``, the previous behaviour) and ``mcts_params``. With both set to
     ``"mcts"`` a single joint search chooses the layout and the schedule. The schedule's
-    ``info`` records ``mapper``, ``router`` and, for MCTS stages, the search statistics
-    under ``"mcts"``. :func:`swapnet.plan_schedule_sweep` plans each budget separately for
-    ``router="mcts"``, since the MCTS plan for a smaller budget is not a prefix of a larger
-    one.
+    ``info`` records ``mapper``, ``router`` and, for an MCTS router or joint search, the
+    search statistics under ``"mcts"``. :func:`swapnet.plan_schedule_sweep` plans each
+    budget separately when either stage is MCTS, since the MCTS plan for a smaller budget
+    is not a prefix of a larger one and the MCTS mapper chooses its layout for the budget.
   - |
     The ``tilt`` argument of :func:`swapnet.plan_schedule` now defaults to
     :data:`swapnet.plan.TILT_AUTO`, which resolves to :data:`swapnet.DEFAULT_TILT` for

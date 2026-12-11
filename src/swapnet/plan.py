@@ -148,6 +148,8 @@ def plan_schedule(
             k=k,
             seed=seed,
             tilt=tilt,
+            mapper=mapper,
+            router=router,
             validate=validate,
             return_plan=return_plan,
         )
@@ -369,6 +371,8 @@ def _plan_without_couplings(
     k: int | None,
     seed: int,
     tilt: float | None,
+    mapper: str,
+    router: str,
     validate: bool,
     return_plan: bool,
 ):
@@ -406,6 +410,8 @@ def _plan_without_couplings(
         "seed": seed,
         "k": k,
         "tilt": tilt,
+        "mapper": mapper,
+        "router": router,
         "skipped": "no nonzero two-body couplings; identity layout",
         "mapping_cost": 0.0,
         "mapping_restarts_run": 0,
@@ -429,15 +435,17 @@ def plan_schedule_sweep(
 
     Only valid for a producer whose schedule is a prefix under ``k``, which swapnet's is.
     Verify it for a new producer by planning at each ``k`` separately and comparing.
-    With ``router="mcts"``, which is not a prefix producer, each budget is planned
-    separately.
+    When either stage is MCTS, each budget is planned separately: the MCTS router is not
+    a prefix producer, and the MCTS mapper chooses its layout for the budget it is given
+    (``max_depth=k``), so a layout chosen for ``max(budgets)`` is not the one
+    :func:`plan_schedule` would choose for a smaller ``k``.
     """
     wanted = sorted({int(k) for k in budgets})
     if not wanted:
         return {}
     if wanted[0] < 0:
         raise ValueError(f"budgets must be non-negative, got {wanted[0]}")
-    if kwargs.get("router", "swapnet") == "mcts":
+    if "mcts" in (kwargs.get("mapper", "swapnet"), kwargs.get("router", "swapnet")):
         return {k: plan_schedule(problem, hardware, k, seed, **kwargs) for k in wanted}
     full = plan_schedule(problem, hardware, wanted[-1], seed, **kwargs)
     return {k: full.truncate(k) for k in wanted}

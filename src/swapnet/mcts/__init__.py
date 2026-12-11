@@ -45,22 +45,25 @@ HOW IT DIFFERS FROM THE MILP STAGES
 
 * **Coupling powers.** Each call consumes ``couplings`` as the call it replaces does:
   :func:`map_layout` linearly (pass :meth:`Problem.mapper_couplings`), :func:`route` and
-  :func:`map_and_route` quadratically (pass :meth:`Problem.router_couplings`). With
+  :func:`map_and_route` quadratically (pass ``Problem.router_couplings(None)``). With
   ``tilt=None`` the router's ``realized_weight`` is therefore the ``sum J^2`` coverage
   here too, and ``tilt=None`` is what :func:`swapnet.plan_schedule` uses by default for
   ``router="mcts"``: the tilt corrects the MILP's arc-cost pricing, which the search does
   not have.
 * **SWAP cost under a cap.** Under a layer cap the search maximises coverage; among
-  schedules of equal coverage it keeps the one with the lower ``swap_weight``.
-* **No prefix property.** A smaller budget can change the whole schedule, so
-  :func:`swapnet.plan_schedule_sweep` plans each budget separately for ``router="mcts"``.
+  incomplete schedules of equal coverage it keeps the one with the lower
+  ``swap_weight``. Complete schedules under a cap are ranked by layers, then cost.
+* **No prefix property.** A smaller budget can change the whole schedule, and the MCTS
+  mapper chooses its layout for the budget, so :func:`swapnet.plan_schedule_sweep` plans
+  each budget separately when either stage is MCTS.
 * **Wall-clock budget.** Every call takes ``max_seconds``; the result depends on how many
   simulations fit, so fix ``MctsParams.max_simulations`` for machine-independent runs.
 * **Hardware weights.** ``edge_weights`` price the SWAPs (``swap_weight``, and the
   ``"swaps"`` objective ranks by their sum); the search measures distance in hops.
 * **Diagnostics.** ``plan.iterations`` is empty; ``progress`` receives
-  :class:`MctsProgress`, and :func:`swapnet.plan_schedule` stores :class:`MctsStats` in
-  ``schedule.info["mcts"]``.
+  :class:`MctsProgress`, and :func:`swapnet.plan_schedule` stores the router's or the
+  joint search's :class:`MctsStats`, as a dict, in ``schedule.info["mcts"]["router"]``
+  or ``["joint"]`` (the MCTS mapper alone records none).
 """
 
 from __future__ import annotations

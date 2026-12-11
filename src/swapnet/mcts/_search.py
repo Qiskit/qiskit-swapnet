@@ -546,8 +546,14 @@ def search(
     max_seconds: float,
     seed: int,
     progress: Callable[[SearchProgress], None] | None = None,
+    reference_layers: int | None = None,
 ) -> SearchOutcome:
     """Run the tree search; see the module docstring.
+
+    ``reference_layers`` sets the cost scale of complete-schedule rewards before any
+    complete schedule exists; it defaults to ``maximum_layers``. An uncapped call passes
+    a cap that is safe but loose, and a smaller, typical scale here, so the cap does not
+    flatten the rewards.
 
     ``objective`` is ``"swaps"`` or ``"layers"`` (how complete schedules are ranked, and
     how incomplete states are valued: covered share plus a distance bonus) or
@@ -605,7 +611,7 @@ def search(
     reference = (
         max(1.0, complete_rank[0])
         if complete_rank is not None
-        else max(1, maximum_layers)
+        else max(1, maximum_layers if reference_layers is None else reference_layers)
         * (max(1, problem.num_qubits // 2) if objective == "swaps" else 1)
     )
 

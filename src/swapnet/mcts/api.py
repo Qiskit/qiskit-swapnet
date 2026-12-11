@@ -85,8 +85,11 @@ class MctsParams:
     #: How complete schedules are ranked: ``"swaps"`` (total SWAP cost, then layers),
     #: ``"layers"`` (layers, then cost) or ``"coverage"`` (as ``"layers"``, but partial
     #: states are valued by their covered ``sum w^2`` share alone). ``None`` picks
-    #: ``"coverage"`` when a depth cap is given and ``"swaps"`` otherwise. Among schedules
-    #: of equal coverage, the one with the lower ``swap_weight`` is kept.
+    #: ``"coverage"`` when a depth cap is given and ``"swaps"`` otherwise. While no
+    #: schedule covers everything, the best incomplete one is kept, and among incomplete
+    #: schedules of equal coverage the one with the lower ``swap_weight``. Complete
+    #: schedules are ranked as above, so under ``"coverage"`` and ``"layers"`` fewer
+    #: layers beat a lower ``swap_weight``.
     objective: str | None = None
     #: Remove the SWAPs the covered interactions do not need, then re-layer as soon as
     #: possible. Never loses coverage or adds layers; off only to see the raw search.
@@ -212,9 +215,20 @@ def _resolved(
 
 
 def _cap(max_depth: int | None, setup: _Setup) -> tuple[int, bool]:
-    """(layer cap, whether the caller set it). Unlimited: one layer per interaction."""
+    """(layer cap, whether the caller set it).
+
+    Unlimited means a cap the search never has to fight: routing the interactions one at
+    a time, walking one end of each pair along a shortest path, covers everything in at
+    most ``len(edges) * (diameter - 1)`` layers. The cap is ``len(edges) * diameter``,
+    one layer of slack per interaction, so a search that is not perfectly efficient
+    still has room to finish. A tighter cap (``diameter // 2`` per pair, both ends
+    walking) is feasible but exact, and the search would often miss it.
+    """
     if max_depth is None or max_depth < 0:
-        return len(setup.edges), False
+        diameter = max(
+            (d for row in setup.problem.distance for d in row if d >= 0), default=0
+        )
+        return max(1, len(setup.edges) * max(1, diameter)), False
     return int(max_depth), True
 
 
@@ -258,6 +272,9 @@ def _run(
         max_seconds=params.max_seconds,
         seed=params.seed,
         progress=forward,
+        # Uncapped, the cap is loose by design; keep the reward scale at one layer per
+        # interaction, as before, so a loose cap does not flatten the rewards.
+        reference_layers=None if capped else max(1, len(setup.edges)),
     )
     initial, layers = outcome.best
     pruned = (
@@ -481,7 +498,7 @@ def route(
     A drop-in for :func:`swapnet.route`: same layout forms, same weight keywords, same
     :class:`RoutingPlan`. ``couplings`` are consumed **quadratically**, as by
     :func:`swapnet.route`, so ``plan.realized_weight`` is the covered ``sum couplings^2``;
-    pass :meth:`Problem.router_couplings`. Under ``max_depth`` the search maximises that
+    pass ``Problem.router_couplings(None)``. Under ``max_depth`` the search maximises that
     covered weight; without it, it routes everything at the least SWAP cost it finds.
 
     Differences from :func:`swapnet.route`:
@@ -495,9 +512,10 @@ def route(
         ``plan.iterations`` is empty.
     max_depth:
         As in swapnet: a hard cap on SWAP layers, ``0`` forbids swaps, negative or
-        ``None`` means unlimited (here: one layer per interaction, which the search
-        rarely approaches). Unlike swapnet's greedy loop, the plan for a smaller cap is
-        **not** a prefix of the plan for a larger one, so plan each budget separately.
+        ``None`` means unlimited (internally ``len(edges) * diameter`` layers, more
+        than routing the interactions one at a time needs). Unlike swapnet's greedy
+        loop, the plan for a smaller cap is **not** a prefix of the plan for a larger
+        one, so plan each budget separately.
     """
     params = _resolved(params, seed, max_seconds)
     setup = _setup(
