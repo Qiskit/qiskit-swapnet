@@ -18,3 +18,5 @@ Plan (:mod:`swapnet.plan`)
    DefaultLayoutWarning
    DEFAULT_MAX_DETOUR
    DEFAULT_MAX_COMMODITIES
+   TILT_AUTO
+   resolve_tilt

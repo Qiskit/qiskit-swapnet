@@ -38,6 +38,10 @@ circuit-optimisation method plugs into the rest of the pipeline by emitting one.
 :mod:`swapnet.schedule` for the producer contract, and :func:`plan_schedule` for swapnet's
 implementation of it.
 
+Stages 3 and 4 have a second solver, :mod:`swapnet.mcts`: a Monte Carlo tree search with
+the same inputs and results, which replaces either stage or searches both jointly
+(``plan_schedule(..., mapper="mcts", router="mcts")``).
+
 The default wiring of stages 3-4, with the README's worked example in full::
 
     import swapnet
@@ -84,7 +88,7 @@ Qiskit's rotations carry the same sign and half-angle, so the gate angle *is* ``
 
 from __future__ import annotations
 
-from . import _core, ansatz, conventions, plan, schedule, shifts
+from . import _core, ansatz, conventions, mcts, plan, schedule, shifts
 from .ansatz import Ansatz
 from .api import (
     MapParams,
@@ -97,6 +101,7 @@ from .api import (
 from .conventions import gamma_to_theta, rz_angle, rzz_angle
 from .graphs import GraphView, as_graph_view, to_networkx, to_rustworkx
 from .hardware import Hardware
+from .mcts import MctsParams
 from .milp import (
     CplexBackend,
     HighsBackend,
@@ -149,6 +154,9 @@ __all__ = [
     "MapParams",
     "RouteOptions",
     "RoutingOptions",
+    # stages 3-4 by Monte Carlo tree search (swapnet.mcts.map_layout, route, ...)
+    "mcts",
+    "MctsParams",
     # stage 4's artifact: the algorithm-neutral routing contract
     "schedule",
     "Schedule",

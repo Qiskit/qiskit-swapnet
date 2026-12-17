@@ -35,6 +35,15 @@ for budget ``k`` is the ``k``-layer prefix of the plan for any larger budget. Sw
 :meth:`~swapnet.schedule.Schedule.truncate`, not one run per ``k``.
 :func:`plan_schedule_sweep` does that. An algorithm that reorders its rounds under a
 smaller budget does not have this property and must be re-invoked per ``k``.
+
+THE MCTS STAGES
+---------------
+
+``mapper="mcts"`` and ``router="mcts"`` swap in :mod:`swapnet.mcts` for either stage,
+fed the same coupling powers. With both, one joint search chooses the layout and the
+schedule together (budget ``map_seconds``); with only the router, the search routes the
+quadratic-assignment layout (budget ``mcts_params.max_seconds``). The MCTS router has no
+prefix property, so :func:`plan_schedule_sweep` plans each budget separately for it.
 """
 
 from __future__ import annotations
@@ -44,7 +53,9 @@ from collections.abc import Iterable
 from typing import Any
 
 from . import _core
+from . import mcts as _mcts
 from .api import map_layout, route
+from .mcts.api import _plan_with_stats, _qap_cost, _resolved
 from .milp import SolverOptions
 from .problem import DEFAULT_TILT, Problem
 from .results import Ancilla, RoutingPlan
@@ -57,6 +68,8 @@ __all__ = [
     "DefaultLayoutWarning",
     "DEFAULT_MAX_DETOUR",
     "DEFAULT_MAX_COMMODITIES",
+    "TILT_AUTO",
+    "resolve_tilt",
 ]
 
 # Without a detour cap the per-round MILP on a dense problem does not solve inside the
@@ -70,6 +83,12 @@ DEFAULT_MAX_DETOUR = 2
 # ever selected.
 DEFAULT_MAX_COMMODITIES = 120
 
+# The default ``tilt`` of plan_schedule: DEFAULT_TILT for the MILP router, None (the
+# untilted sum-J^2 objective) for the MCTS router. The tilt compensates the MILP's
+# reward-versus-arc-cost pricing; the tree search prices no arcs, so for it the tilt
+# would only distort the objective. A number or None is always used as given.
+TILT_AUTO = "auto"
+
 
 def plan_schedule(
     problem: Problem,
@@ -77,7 +96,7 @@ def plan_schedule(
     k: int | None = None,
     seed: int = 0,
     *,
-    tilt: float | None = DEFAULT_TILT,
+    tilt: float | str | None = TILT_AUTO,
     map_params: Any = None,
     map_seconds: float | None = 60.0,
     max_detour: int | None = DEFAULT_MAX_DETOUR,
@@ -88,6 +107,9 @@ def plan_schedule(
     solver_options: SolverOptions | None = None,
     validate: bool = True,
     return_plan: bool = False,
+    mapper: str = "swapnet",
+    router: str = "swapnet",
+    mcts_params: _mcts.MctsParams | None = None,
 ):
     """Map and route ``problem`` onto ``hardware`` within ``k`` SWAP layers.
 
@@ -100,7 +122,23 @@ def plan_schedule(
 
     ``route_options`` and ``map_params`` override the assembled defaults wholesale; the
     named arguments are the knobs worth reaching for. See the README's knob table.
+
+    ``mapper`` and ``router`` choose each stage's solver, ``"swapnet"`` (quadratic
+    assignment, multi-commodity flow) or ``"mcts"`` (:mod:`swapnet.mcts`); see the module
+    docstring. ``mcts_params`` configures the MCTS stages; ``map_seconds`` is the MCTS
+    mapper's budget, and the joint search's when both stages are MCTS.
+
+    ``tilt`` shapes the router's couplings (:meth:`Problem.router_couplings`). The
+    default, :data:`TILT_AUTO`, is :data:`DEFAULT_TILT` for ``router="swapnet"``, as
+    before, and ``None`` for ``router="mcts"``: the tilt exists so that the MILP's light
+    pairs outweigh the cost of one arc, a pricing the tree search does not do, and there
+    it would only make the search trade heavy pairs for light ones. A number or ``None``
+    is used as given.
     """
+    for role, choice in (("mapper", mapper), ("router", router)):
+        if choice not in ("swapnet", "mcts"):
+            raise ValueError(f"{role} must be 'swapnet' or 'mcts', got {choice!r}")
+    tilt = resolve_tilt(tilt, router)
     hardware.check_capacity(problem.n)
 
     if problem.total_j_squared == 0.0:
@@ -110,24 +148,108 @@ def plan_schedule(
             k=k,
             seed=seed,
             tilt=tilt,
+            mapper=mapper,
+            router=router,
             validate=validate,
             return_plan=return_plan,
         )
 
     interaction = problem.interaction_graph()
     edge_weights = hardware.edge_weights
+    max_depth = -1 if k is None else int(k)
+    searches: dict[str, dict] = {}
 
-    if map_params is None:
-        map_params = _core.QapParams()
-    mapping = map_layout(
-        hardware.graph,
-        interaction,
-        params=map_params,
-        seed=seed,
-        max_seconds=map_seconds,
-        edge_weights=edge_weights,
-        couplings=problem.mapper_couplings(),
-    )
+    if mapper == "mcts" and router == "mcts":
+        routing_plan, stats = _plan_with_stats(
+            hardware.graph,
+            interaction,
+            None,
+            params=_resolved(mcts_params, seed, map_seconds),
+            edge_weights=edge_weights,
+            couplings=problem.router_couplings(tilt),
+            max_depth=max_depth,
+        )
+        searches["joint"] = stats.to_dict()
+        mapping_cost = _qap_cost(
+            hardware.graph,
+            interaction,
+            routing_plan.initial_full_layout,
+            edge_weights=edge_weights,
+            couplings=problem.mapper_couplings(),
+        )
+        restarts_run = stats.layouts_explored
+        return _finish(
+            problem,
+            hardware,
+            k,
+            seed,
+            tilt,
+            routing_plan,
+            validate,
+            return_plan,
+            mapping_cost=mapping_cost,
+            restarts_run=restarts_run,
+            mapper=mapper,
+            router=router,
+            searches=searches,
+            max_detour=None,
+            max_commodities_per_round=None,
+            max_swaps_per_commodity=None,
+        )
+
+    if mapper == "mcts":
+        mapping = _mcts.map_layout(
+            hardware.graph,
+            interaction,
+            params=mcts_params,
+            seed=seed,
+            max_seconds=map_seconds,
+            edge_weights=edge_weights,
+            couplings=problem.mapper_couplings(),
+            max_depth=max_depth,
+        )
+    else:
+        if map_params is None:
+            map_params = _core.QapParams()
+        mapping = map_layout(
+            hardware.graph,
+            interaction,
+            params=map_params,
+            seed=seed,
+            max_seconds=map_seconds,
+            edge_weights=edge_weights,
+            couplings=problem.mapper_couplings(),
+        )
+
+    if router == "mcts":
+        routing_plan, stats = _plan_with_stats(
+            hardware.graph,
+            interaction,
+            mapping,
+            params=_resolved(mcts_params, seed, None),
+            edge_weights=edge_weights,
+            couplings=problem.router_couplings(tilt),
+            max_depth=max_depth,
+        )
+        searches["router"] = stats.to_dict()
+        return _finish(
+            problem,
+            hardware,
+            k,
+            seed,
+            tilt,
+            routing_plan,
+            validate,
+            return_plan,
+            mapping_cost=mapping.cost,
+            restarts_run=mapping.restarts_run,
+            mapper=mapper,
+            router=router,
+            searches=searches,
+            max_detour=None,
+            max_commodities_per_round=None,
+            max_swaps_per_commodity=None,
+        )
 
     if route_options is None:
         route_options = _core.RouteParams()
@@ -145,26 +267,80 @@ def plan_schedule(
         seed=seed,
         edge_weights=edge_weights,
         couplings=problem.router_couplings(tilt),
-        max_depth=-1 if k is None else int(k),
+        max_depth=max_depth,
         options=route_options,
         solver=solver,
         solver_options=solver_options,
     )
+    return _finish(
+        problem,
+        hardware,
+        k,
+        seed,
+        tilt,
+        routing_plan,
+        validate,
+        return_plan,
+        mapping_cost=mapping.cost,
+        restarts_run=mapping.restarts_run,
+        mapper=mapper,
+        router=router,
+        searches=searches,
+        max_detour=max_detour,
+        max_commodities_per_round=max_commodities_per_round,
+        max_swaps_per_commodity=max_swaps_per_commodity,
+    )
 
+
+def resolve_tilt(tilt: float | str | None, router: str) -> float | None:
+    """The tilt ``plan_schedule`` uses: :data:`TILT_AUTO` resolved per router."""
+    if isinstance(tilt, str):
+        if tilt != TILT_AUTO:
+            raise ValueError(
+                f"tilt must be a number, None or {TILT_AUTO!r}, got {tilt!r}"
+            )
+        return None if router == "mcts" else DEFAULT_TILT
+    return tilt
+
+
+def _finish(
+    problem: Problem,
+    hardware,
+    k: int | None,
+    seed: int,
+    tilt: float | None,
+    routing_plan,
+    validate: bool,
+    return_plan: bool,
+    *,
+    mapping_cost: float,
+    restarts_run: int,
+    mapper: str,
+    router: str,
+    searches: dict[str, dict],
+    max_detour: int | None,
+    max_commodities_per_round: int | None,
+    max_swaps_per_commodity: int | None,
+):
+    """Adapt the plan to a Schedule, record its provenance, and check it."""
     info = {
         "producer": "swapnet.plan_schedule",
+        "mapper": mapper,
+        "router": router,
         "seed": seed,
         "k": k,
         "tilt": tilt,
         "max_detour": max_detour,
         "max_commodities_per_round": max_commodities_per_round,
         "max_swaps_per_commodity": max_swaps_per_commodity,
-        "mapping_cost": mapping.cost,
-        "mapping_restarts_run": mapping.restarts_run,
+        "mapping_cost": mapping_cost,
+        "mapping_restarts_run": restarts_run,
         "converged": routing_plan.converged,
         "hit_depth_limit": routing_plan.hit_depth_limit,
         "realized_fraction": routing_plan.realized_fraction,
     }
+    if searches:
+        info["mcts"] = searches
     schedule = from_routing_plan(routing_plan, problem.n, info=info)
 
     if validate:
@@ -195,6 +371,8 @@ def _plan_without_couplings(
     k: int | None,
     seed: int,
     tilt: float | None,
+    mapper: str,
+    router: str,
     validate: bool,
     return_plan: bool,
 ):
@@ -232,6 +410,8 @@ def _plan_without_couplings(
         "seed": seed,
         "k": k,
         "tilt": tilt,
+        "mapper": mapper,
+        "router": router,
         "skipped": "no nonzero two-body couplings; identity layout",
         "mapping_cost": 0.0,
         "mapping_restarts_run": 0,
@@ -255,11 +435,17 @@ def plan_schedule_sweep(
 
     Only valid for a producer whose schedule is a prefix under ``k``, which swapnet's is.
     Verify it for a new producer by planning at each ``k`` separately and comparing.
+    When either stage is MCTS, each budget is planned separately: the MCTS router is not
+    a prefix producer, and the MCTS mapper chooses its layout for the budget it is given
+    (``max_depth=k``), so a layout chosen for ``max(budgets)`` is not the one
+    :func:`plan_schedule` would choose for a smaller ``k``.
     """
     wanted = sorted({int(k) for k in budgets})
     if not wanted:
         return {}
     if wanted[0] < 0:
         raise ValueError(f"budgets must be non-negative, got {wanted[0]}")
+    if "mcts" in (kwargs.get("mapper", "swapnet"), kwargs.get("router", "swapnet")):
+        return {k: plan_schedule(problem, hardware, k, seed, **kwargs) for k in wanted}
     full = plan_schedule(problem, hardware, wanted[-1], seed, **kwargs)
     return {k: full.truncate(k) for k in wanted}

@@ -17,6 +17,7 @@
    swapnet.shifts
    swapnet.hardware
    swapnet.api
+   swapnet.mcts
    swapnet.plan
    swapnet.schedule
    swapnet.ansatz
