@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.9", "pybind11>=2.12"]
+requires = ["scikit-build-core>=0.11.0", "pybind11>=2.12"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -7,6 +7,8 @@ name = "qiskit-swapnet"
 version = "0.1.0"
 description = "Qubit layout by quadratic assignment and SWAP routing by disjoint-path multi-commodity flow"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE.txt"]
 requires-python = ">=3.11"
 authors = [{ name = "Francisco Barahona" }]
 dependencies = [
